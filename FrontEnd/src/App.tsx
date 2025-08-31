@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { LoginForm } from './components/auth/LoginForm';
 import { DashboardLayout } from './components/layout/DashboardLayout';
+import Chatbot from './components/chatbot/Chatbot';
 import { AdminDashboard } from './pages/admin/Dashboard';
 import { TeacherDashboard } from './pages/teacher/Dashboard';
 import { MarksEntry } from './pages/teacher/MarksEntry';
@@ -86,6 +87,7 @@ function App() {
         </Route>
       </Routes>
       <Toaster position="bottom-left" />
+       <Chatbot user={user} />
     </BrowserRouter>
   );
 }

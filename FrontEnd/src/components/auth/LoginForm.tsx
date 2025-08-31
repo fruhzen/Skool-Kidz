@@ -151,7 +151,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSubmit }) => {
               type="text"
               value={studentId}
               onChange={(e) => setStudentId(e.target.value)}
-              pattern="2025[A-Z]{2}[0-9]{4}"
+              pattern="2023[A-Z]{2}[0-9]{4}"
               className="peer w-full px-4 py-3 rounded-lg border border-gray-300 dark:border-gray-600 
                 focus:outline-none focus:border-indigo-500 bg-transparent transition-all
                 placeholder-transparent"

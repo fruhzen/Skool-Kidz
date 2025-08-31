@@ -3,7 +3,17 @@ from bson import ObjectId
 from typing import Dict, Any, Optional, List
 import logging
 import base64
+import google.generativeai as genai
+import os
+from datetime import datetime
+from typing import Optional, List, Dict, Any
+from bson import ObjectId
 from AddStudentModel import AddStudentModel
+from dotenv import load_dotenv
+import os
+
+# Load environment variables
+load_dotenv()
 
 # Set up logging
 logging.basicConfig(level=logging.INFO)
@@ -471,3 +481,101 @@ class SubjectDB:
         except Exception as e:
             logger.error(f"Error deleting subject {id}: {str(e)}")
             raise
+        
+# Add these imports at the top
+import google.generativeai as genai
+import os
+from datetime import datetime
+from typing import Optional, List, Dict, Any
+from bson import ObjectId
+
+# Add after your existing classes
+class ChatSessionDB:
+    def __init__(self, db: AsyncIOMotorDatabase):
+        self.collection = db["chat_sessions"]
+    
+    async def create_session(self, session_id: str, user_id: Optional[str] = None) -> Dict[str, Any]:
+        """Create a new chat session"""
+        try:
+            session_data = {
+                "session_id": session_id,
+                "user_id": user_id,
+                "history": [],
+                "created_at": datetime.now(),
+                "updated_at": datetime.now()
+            }
+            result = await self.collection.insert_one(session_data)
+            session_data["id"] = str(result.inserted_id)
+            return session_data
+        except Exception as e:
+            logger.error(f"Error creating chat session: {str(e)}")
+            raise
+    
+    async def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
+        """Get a chat session by session_id"""
+        try:
+            session = await self.collection.find_one({"session_id": session_id})
+            if session:
+                session["id"] = str(session["_id"])
+                del session["_id"]
+            return session
+        except Exception as e:
+            logger.error(f"Error retrieving chat session {session_id}: {str(e)}")
+            raise
+    
+    async def update_session_history(self, session_id: str, history: List[Dict[str, Any]]) -> bool:
+        """Update the chat history for a session"""
+        try:
+            result = await self.collection.update_one(
+                {"session_id": session_id},
+                {"$set": {
+                    "history": history,
+                    "updated_at": datetime.now()
+                }}
+            )
+            return result.modified_count > 0
+        except Exception as e:
+            logger.error(f"Error updating chat session {session_id}: {str(e)}")
+            raise
+    
+    async def delete_session(self, session_id: str) -> bool:
+        """Delete a chat session"""
+        try:
+            result = await self.collection.delete_one({"session_id": session_id})
+            return result.deleted_count > 0
+        except Exception as e:
+            logger.error(f"Error deleting chat session {session_id}: {str(e)}")
+            raise
+
+# Add Gemini chatbot initialization
+def init_gemini():
+    """Initialize Gemini AI with API key"""
+    try:
+        gemini_api_key = os.getenv("GEMINI_API_KEY")
+        if not gemini_api_key:
+            logger.warning("GEMINI_API_KEY not found in environment variables")
+            return None
+        
+        genai.configure(api_key=gemini_api_key)
+        
+        # Try different model names - use gemini-1.0-pro instead of gemini-pro
+        try:
+            model = genai.GenerativeModel('gemini-1.0-pro')
+        except:
+            # Fallback to other possible model names
+            try:
+                model = genai.GenerativeModel('gemini-pro')
+            except:
+                # List available models and use the first one
+                models = genai.list_models()
+                if models:
+                    model = genai.GenerativeModel(models[0].name)
+                else:
+                    logger.error("No Gemini models available")
+                    return None
+        
+        logger.info("Gemini AI initialized successfully with model: %s", model.model_name)
+        return model
+    except Exception as e:
+        logger.error(f"Error initializing Gemini AI: {str(e)}")
+        return None

@@ -41,6 +41,7 @@ def is_valid_object_id(oid: str) -> bool:
     except Exception:
         return False
 
+# ...existing code...
 @router.post("/login", response_model=LoginResponse)
 async def login(
     login_data: LoginRequest,
@@ -51,7 +52,7 @@ async def login(
     try:
         if login_data.role == "admin":
             if login_data.email != "admin@gmail.com" or login_data.password != "123456":
-                logger.warning(f"Invalid admin credentials: email={login_data.email}")
+                logger.warning(f"Admin login failed for email: {login_data.email}")
                 raise HTTPException(status_code=401, detail="Invalid email or password")
             return LoginResponse(
                 role="admin",
@@ -59,6 +60,8 @@ async def login(
                 email=login_data.email,
                 requiresPasswordChange=False
             )
+        # ...existing code for teacher and student...
+# ...existing code...
 
         elif login_data.role == "teacher":
             if not login_data.teacherId or not login_data.teacherName:

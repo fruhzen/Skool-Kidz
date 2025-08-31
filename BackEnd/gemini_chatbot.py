@@ -2,11 +2,12 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Optional, List
 from datetime import datetime
-import google.generativeai as genai
+import requests
 import os
 import logging
 from bson import ObjectId
 import uuid
+import json  # ✅ Added for proper JSON parsing
 
 # Set up logging
 logger = logging.getLogger(__name__)
@@ -36,70 +37,21 @@ class ChatSession(BaseModel):
 
 router = APIRouter()
 
-# Initialize Gemini AI
-def init_gemini():
-    """Initialize Gemini AI with API key"""
-    try:
-        gemini_api_key = os.getenv("GEMINI_API_KEY")
-        if not gemini_api_key:
-            logger.warning("GEMINI_API_KEY not found in environment variables")
-            return None
-        
-        genai.configure(api_key=gemini_api_key)
-        
-        # Try different model names - gemini-pro might not be available
-        try:
-            # Try the newer model name first
-            model = genai.GenerativeModel('gemini-1.0-pro')
-            logger.info("Gemini AI initialized successfully with model: gemini-1.0-pro")
-        except Exception as e:
-            logger.warning(f"gemini-1.0-pro not available, trying gemini-pro: {str(e)}")
-            try:
-                # Fallback to the older name
-                model = genai.GenerativeModel('gemini-pro')
-                logger.info("Gemini AI initialized successfully with model: gemini-pro")
-            except Exception as e2:
-                logger.error(f"Both model names failed: {str(e2)}")
-                # List available models and use the first suitable one
-                try:
-                    models = genai.list_models()
-                    for m in models:
-                        if 'generateContent' in m.supported_generation_methods:
-                            model = genai.GenerativeModel(m.name)
-                            logger.info(f"Gemini AI initialized with available model: {m.name}")
-                            break
-                    else:
-                        logger.error("No suitable Gemini models found with generateContent support")
-                        return None
-                except Exception as e3:
-                    logger.error(f"Failed to list available models: {str(e3)}")
-                    return None
-        
-        return model
-    except Exception as e:
-        logger.error(f"Error initializing Gemini AI: {str(e)}")
-        return None
-
-# Initialize Gemini model
-gemini_model = init_gemini()
+# Ollama Qwen API endpoint
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate")
 
 # In-memory storage for chat sessions (for simplicity)
-# In production, you might want to use Redis or persist in MongoDB
 chat_sessions = {}
 
 @router.post("/chat", response_model=BotResponse)
-async def chat_with_gemini(chat_message: ChatMessage):
+async def chat_with_qwen(chat_message: ChatMessage):
     """
-    Chat with Gemini AI assistant
+    Chat with Qwen AI assistant (Ollama)
     """
-    if not gemini_model:
-        raise HTTPException(status_code=500, detail="Gemini AI is not configured properly")
-    
     try:
         # Generate or use provided session ID
         if not chat_message.session_id:
             session_id = str(uuid.uuid4())
-            # Create new session
             chat_sessions[session_id] = {
                 "session_id": session_id,
                 "user_id": chat_message.user_id,
@@ -109,9 +61,7 @@ async def chat_with_gemini(chat_message: ChatMessage):
             }
         else:
             session_id = chat_message.session_id
-            # Check if session exists
             if session_id not in chat_sessions:
-                # Create new session if it doesn't exist
                 chat_sessions[session_id] = {
                     "session_id": session_id,
                     "user_id": chat_message.user_id,
@@ -119,47 +69,106 @@ async def chat_with_gemini(chat_message: ChatMessage):
                     "created_at": datetime.now(),
                     "updated_at": datetime.now()
                 }
-        
-        # Get current session
+
         session = chat_sessions[session_id]
-        
-        # Prepare chat history for Gemini
-        chat_history = []
-        for msg in session["history"]:
-            role = "user" if msg["type"] == "user" else "model"
-            chat_history.append({"role": role, "parts": [msg["content"]]})
-        
-        # Add current message to history
-        chat_history.append({"role": "user", "parts": [chat_message.message]})
-        
-        # Generate response using Gemini
-        response = gemini_model.generate_content(chat_history)
-        
-        # Update session history
-        session["history"].extend([
-            {"type": "user", "content": chat_message.message, "timestamp": datetime.now()},
-            {"type": "bot", "content": response.text, "timestamp": datetime.now()}
-        ])
-        
-        # Keep only last 10 messages to avoid context overload
+
+        # Add user message to history
+        session["history"].append({
+            "type": "user",
+            "content": chat_message.message,
+            "timestamp": datetime.now()
+        })
+
+        # Send prompt to Ollama
+        payload = {
+            "model": "qwen2.5:1.5b",
+            "prompt": f"""
+You are an exam helper for SAT (Summative Assessment Test).
+Your task is to answer only the provided exam questions.
+Keep every answer:
+- Very brief (1–3 sentences or a direct point).
+- Precise, not generic.
+- Focus only on the key fact or definition.
+Do not explain unless specifically asked.
+you must not answer anything outside the exam related questions.
+you are chatbot of SVCE Sri venkateswara college of engineering.
+Here is the details:
+SAT is Summative Assessment Test.
+it is the examination conducted for the students of SVCE. and it includes all the subjects that are studied in that semester.
+the question paper blueprint is PART A and PART B. and PART C which is a compulsory question.
+PART A is for 2 amrks question 20*2 = 40 marks.
+PART B is for 10 marks question 5*10 = 50 marks.
+PART C is for 10 marks question 1*10 = 10 marks. (compulsory question)
+Total marks = 100marks.
+it is scored out of 100 marks.and it is conducted for 3 hours. and it is converted into 60 marks and the remaining 40 marks is from the internal assessment.
+it is conducted at the end of the semester.
+You are to answer only the questions related to SAT.
+Here is the question:
+how is the SAT scored?
+it is scored out of 100 marks.and it is conducted for 3 hours. and it is converted into 60 marks and the remaining 40 marks is from the internal assessment.
+Remeber:
+this is not about english proficiency test.
+it is about the exam conducted for the students of SVCE.
+
+Question: {chat_message.message}
+"""
+        }
+
+        try:
+            ollama_response = requests.post(OLLAMA_URL, json=payload)
+            if ollama_response.ok:
+                lines = ollama_response.text.strip().splitlines()
+                full_reply = ""
+
+                # ✅ Correct JSON parsing and response extraction
+                for line in lines:
+                    try:
+                        data = json.loads(line)
+                        if "response" in data and not data.get("done", False):
+                            full_reply += data["response"]
+                    except Exception:
+                        continue
+
+                # Fallback: last valid response
+                if not full_reply:
+                    for line in reversed(lines):
+                        try:
+                            data = json.loads(line)
+                            if "response" in data:
+                                full_reply = data["response"]
+                                break
+                        except Exception:
+                            continue
+
+                model_reply = full_reply.strip()
+            else:
+                model_reply = f"Error: {ollama_response.status_code} {ollama_response.text}"
+
+        except Exception as e:
+            model_reply = f"Error communicating with Ollama Qwen: {str(e)}"
+
+        # Add bot reply to history
+        session["history"].append({
+            "type": "bot",
+            "content": model_reply,
+            "timestamp": datetime.now()
+        })
+
+        # Keep only last 10 messages
         if len(session["history"]) > 10:
             session["history"] = session["history"][-10:]
-        
-        # Update session timestamp
+
         session["updated_at"] = datetime.now()
-        
-        # Generate message ID
         message_id = str(uuid.uuid4())
-        
+
         return BotResponse(
-            response=response.text, 
+            response=model_reply,
             session_id=session_id,
             message_id=message_id
         )
-    
+
     except Exception as e:
-        logger.error(f"Error communicating with Gemini: {str(e)}")
-        # Return a friendly error instead of crashing
+        logger.error(f"Error communicating with Qwen: {str(e)}")
         return BotResponse(
             response="I'm experiencing technical difficulties right now. Please try again in a moment.",
             session_id=chat_message.session_id or str(uuid.uuid4()),
@@ -209,32 +218,20 @@ async def delete_chat_session(session_id: str):
 async def chatbot_status():
     """Check chatbot status"""
     return {
-        "status": "available" if gemini_model else "unavailable",
+        "status": "available",
         "sessions_count": len(chat_sessions),
-        "gemini_configured": gemini_model is not None,
-        "model_name": gemini_model.model_name if gemini_model else None
+        "model_name": "qwen2.5:1.5b",
+        "api_url": OLLAMA_URL
     }
 
 @router.get("/available-models")
 async def available_models():
-    """List all available Gemini models"""
-    try:
-        gemini_api_key = os.getenv("GEMINI_API_KEY")
-        if not gemini_api_key:
-            return {"error": "GEMINI_API_KEY not found"}
-        
-        genai.configure(api_key=gemini_api_key)
-        models = genai.list_models()
-        
-        return {
-            "models": [
-                {
-                    "name": model.name,
-                    "supported_methods": model.supported_generation_methods,
-                    "description": getattr(model, 'description', '')
-                }
-                for model in models
-            ]
-        }
-    except Exception as e:
-        return {"error": str(e)}
+    """List available Qwen models (Ollama)"""
+    return {
+        "models": [
+            {
+                "name": "qwen2.5:1.5b",
+                "description": "Qwen2.5 1.5B model via Ollama API"
+            }
+        ]
+    }
